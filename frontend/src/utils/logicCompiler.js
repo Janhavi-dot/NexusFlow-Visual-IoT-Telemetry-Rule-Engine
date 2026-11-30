@@ -23,23 +23,39 @@ const ACTION_LABELS = [
   "Push Notification",
 ];
 
-function generateSensorValue(label) {
-  switch (label) {
-    case "Temperature Sensor":
-      return Number((20 + Math.random() * 15).toFixed(2));
+function generateSensorValue(label, liveReadings = []) {
+  const sensorTypeMap = {
+    "Temperature Sensor": "temperature",
+    "Humidity Sensor": "humidity",
+    "Motion Sensor": "motion",
+    "Light Sensor": "light",
+  };
 
-    case "Humidity Sensor":
-      return Number((30 + Math.random() * 60).toFixed(2));
+  const sensorType = sensorTypeMap[label];
 
-    case "Motion Sensor":
-      return Math.random() > 0.5 ? 1 : 0;
+  const matchingReading = [...liveReadings]
+    .reverse()
+    .find(
+      (reading) =>
+        reading.metadata?.sensorType?.toLowerCase() === sensorType ||
+        reading.sensorType?.toLowerCase() === sensorType
+    );
 
-    case "Light Sensor":
-      return Math.round(Math.random() * 1000);
+  if (matchingReading) {
+    if (matchingReading.value !== undefined) {
+      return matchingReading.value;
+    }
 
-    default:
-      return 0;
+    if (matchingReading.temperature !== undefined && sensorType === "temperature") {
+      return matchingReading.temperature;
+    }
+
+    if (matchingReading.humidity !== undefined && sensorType === "humidity") {
+      return matchingReading.humidity;
+    }
   }
+
+  return null;
 }
 
 function calculate(label, values) {
@@ -71,7 +87,7 @@ function calculate(label, values) {
   }
 }
 
-export function compileWorkflow(nodes, edges) {
+export function compileWorkflow(nodes, edges, liveReadings = [])  {
   const logs = [];
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
@@ -176,7 +192,7 @@ export function compileWorkflow(nodes, edges) {
 
     // Sensor nodes create observable streams
     if (SENSOR_LABELS.includes(label)) {
-      const sensorStream = of(generateSensorValue(label)).pipe(
+      const sensorStream = of(generateSensorValue(label, liveReadings)).pipe(
         map((value) => {
           logs.push(`${label}: ${value}`);
           return value;

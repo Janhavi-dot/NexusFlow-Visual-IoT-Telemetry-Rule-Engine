@@ -42,6 +42,7 @@ router.post("/ingest", async (req, res) => {
 
     // Broadcast live sensor reading
     const io = req.app.get("io");
+    console.log("Broadcasting sensor-data:", reading);
     io.emit("sensor-data", reading);
 
     return res.status(201).json({

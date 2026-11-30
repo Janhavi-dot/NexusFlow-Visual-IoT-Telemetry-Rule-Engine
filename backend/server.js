@@ -46,6 +46,7 @@ app.get("/health", (req, res) => {
 
 // Socket.IO connection
 io.on("connection", (socket) => {
+  console.log("Client connected through Socket.IO:", socket.id);
   console.log(`Socket connected: ${socket.id}`);
 
   socket.on("disconnect", () => {

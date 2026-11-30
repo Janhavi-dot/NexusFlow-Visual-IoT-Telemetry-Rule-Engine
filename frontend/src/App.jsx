@@ -12,6 +12,7 @@ import {
 } from "@xyflow/react";
 import CustomNode from "./nodes/CustomNode";
 import { compileWorkflow } from "./utils/logicCompiler";
+import socket from "./socket/socket";
 
 import "@xyflow/react/dist/style.css";
 import "./index.css";
@@ -193,11 +194,26 @@ function AppContent() {
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const [liveReadings, setLiveReadings] = useState([]);
   const [executionLogs, setExecutionLogs] = useState([]);
   const [workflowStatus, setWorkflowStatus] = useState("Idle");
 
+  // Listen for live sensor readings over Socket.IO
+  useEffect(() => {
+    const handleSensorData = (reading) => {
+      console.log("LIVE SENSOR DATA RECEIVED:", reading);
+      setLiveReadings((prev) => [...prev, reading]);
+    };
+
+    socket.on("sensor-data", handleSensorData);
+
+    return () => {
+      socket.off("sensor-data", handleSensorData);
+    };
+  }, []);
+
   const runWorkflow = () => {
-    const compiled = compileWorkflow(nodes, edges);
+    const compiled = compileWorkflow(nodes, edges, liveReadings);
 
     if (!compiled.success) {
       setWorkflowStatus("Compilation Failed");
