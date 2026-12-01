@@ -13,6 +13,7 @@ import {
 import CustomNode from "./nodes/CustomNode";
 import { compileWorkflow } from "./utils/logicCompiler";
 import socket from "./socket/socket";
+import LiveDashboard from "./components/LiveDashboard";
 
 import "@xyflow/react/dist/style.css";
 import "./index.css";
@@ -575,6 +576,9 @@ function AppContent() {
               </div>
             )}
           </div>
+
+          <LiveDashboard readings={liveReadings} />
+          
         </section>
       </main>
     </div>
