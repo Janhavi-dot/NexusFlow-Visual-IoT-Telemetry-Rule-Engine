@@ -12,6 +12,9 @@ import {
 } from "@xyflow/react";
 import CustomNode from "./nodes/CustomNode";
 import { compileWorkflow } from "./utils/logicCompiler";
+import socket from "./socket/socket";
+import LiveDashboard from "./components/LiveDashboard";
+import { Subject } from "rxjs";
 
 import "@xyflow/react/dist/style.css";
 import "./index.css";
@@ -193,22 +196,66 @@ function AppContent() {
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const [liveReadings, setLiveReadings] = useState([]);
   const [executionLogs, setExecutionLogs] = useState([]);
   const [workflowStatus, setWorkflowStatus] = useState("Idle");
+  const telemetrySubject = useRef(null);
+  const workflowRef = useRef(null);
+
+  if (!telemetrySubject.current) {
+    telemetrySubject.current = new Subject();
+  }
+
+  // Listen for live sensor readings over Socket.IO
+  useEffect(() => {
+    const handleSensorData = (reading) => {
+      console.log("LIVE SENSOR DATA RECEIVED:", reading);
+
+      telemetrySubject.current.next(reading);
+
+      setLiveReadings((prev) => [...prev, reading]);
+    };
+
+    socket.on("sensor-data", handleSensorData);
+
+    return () => {
+      socket.off("sensor-data", handleSensorData);
+    };
+  }, []);
 
   const runWorkflow = () => {
-    const compiled = compileWorkflow(nodes, edges);
+    workflowRef.current?.stop();
+
+    const compiled = compileWorkflow(
+      nodes,
+      edges,
+      telemetrySubject.current
+    );
 
     if (!compiled.success) {
+      workflowRef.current = null;
       setWorkflowStatus("Compilation Failed");
       setExecutionLogs(compiled.logs);
       return;
     }
 
-    const results = compiled.execute();
+    workflowRef.current = compiled;
+    setWorkflowStatus("Running");
+    setExecutionLogs(["Workflow compiled successfully."]);
 
-    setWorkflowStatus("Executed Successfully");
-    setExecutionLogs(["Workflow compiled successfully.", ...results]);
+    compiled.execute((logs) => {
+      setExecutionLogs([
+        "Workflow compiled successfully.",
+        ...logs,
+      ]);
+    });
+  };
+
+  const stopWorkflow = () => {
+    workflowRef.current?.stop();
+    workflowRef.current = null;
+    setWorkflowStatus("Stopped");
+    setExecutionLogs((prev) => [...prev, "Workflow stopped."]);
   };
 
   // Connect workflow nodes
@@ -507,6 +554,20 @@ function AppContent() {
                 ▶ Run Workflow
               </button>
 
+              <button
+                onClick={stopWorkflow}
+                style={{
+                  padding: "8px 14px",
+                  background: "#dc2626",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: "pointer",
+                }}
+              >
+                ⏹ Stop Workflow
+              </button>
+
               <span className="canvas-badge">{workflowStatus}</span>
             </div>
           </div>
@@ -559,6 +620,8 @@ function AppContent() {
               </div>
             )}
           </div>
+
+          <LiveDashboard readings={liveReadings} />
         </section>
       </main>
     </div>

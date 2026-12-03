@@ -1,5 +1,5 @@
-import { of, combineLatest } from "rxjs";
-import { map } from "rxjs/operators";
+import { combineLatest, EMPTY } from "rxjs";
+import { filter, map } from "rxjs/operators";
 
 const SENSOR_LABELS = [
   "Temperature Sensor",
@@ -23,23 +23,39 @@ const ACTION_LABELS = [
   "Push Notification",
 ];
 
-function generateSensorValue(label) {
-  switch (label) {
-    case "Temperature Sensor":
-      return Number((20 + Math.random() * 15).toFixed(2));
+function generateSensorValue(label, liveReadings = []) {
+  const sensorTypeMap = {
+    "Temperature Sensor": "temperature",
+    "Humidity Sensor": "humidity",
+    "Motion Sensor": "motion",
+    "Light Sensor": "light",
+  };
 
-    case "Humidity Sensor":
-      return Number((30 + Math.random() * 60).toFixed(2));
+  const sensorType = sensorTypeMap[label];
 
-    case "Motion Sensor":
-      return Math.random() > 0.5 ? 1 : 0;
+  const matchingReading = [...liveReadings]
+    .reverse()
+    .find(
+      (reading) =>
+        reading.metadata?.sensorType?.toLowerCase() === sensorType ||
+        reading.sensorType?.toLowerCase() === sensorType
+    );
 
-    case "Light Sensor":
-      return Math.round(Math.random() * 1000);
+  if (matchingReading) {
+    if (matchingReading.value !== undefined) {
+      return matchingReading.value;
+    }
 
-    default:
-      return 0;
+    if (matchingReading.temperature !== undefined && sensorType === "temperature") {
+      return matchingReading.temperature;
+    }
+
+    if (matchingReading.humidity !== undefined && sensorType === "humidity") {
+      return matchingReading.humidity;
+    }
   }
+
+  return null;
 }
 
 function calculate(label, values) {
@@ -71,7 +87,7 @@ function calculate(label, values) {
   }
 }
 
-export function compileWorkflow(nodes, edges) {
+export function compileWorkflow(nodes, edges, telemetry$) {
   const logs = [];
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
@@ -173,11 +189,34 @@ export function compileWorkflow(nodes, edges) {
     if (!node) return null;
 
     const label = node.data.label;
+    const sourceIds = incoming[nodeId] || [];
 
-    // Sensor nodes create observable streams
+
+        // Sensor nodes listen continuously for matching telemetry
     if (SENSOR_LABELS.includes(label)) {
-      const sensorStream = of(generateSensorValue(label)).pipe(
-        map((value) => {
+      const sensorTypeMap = {
+        "Temperature Sensor": "temperature",
+        "Humidity Sensor": "humidity",
+        "Motion Sensor": "motion",
+        "Light Sensor": "light",
+      };
+
+      const sensorType = sensorTypeMap[label];
+
+      const sensorStream = telemetry$.pipe(
+        filter((reading) => {
+          const readingType =
+            reading.metadata?.sensorType?.toLowerCase() ||
+            reading.sensorType?.toLowerCase();
+
+          return readingType === sensorType;
+        }),
+        map((reading) => {
+          const value =
+            reading.value ??
+            (sensorType === "temperature" ? reading.temperature : undefined) ??
+            (sensorType === "humidity" ? reading.humidity : undefined);
+
           logs.push(`${label}: ${value}`);
           return value;
         })
@@ -185,12 +224,6 @@ export function compileWorkflow(nodes, edges) {
 
       streams.set(nodeId, sensorStream);
       return sensorStream;
-    }
-
-    const sourceIds = incoming[nodeId] || [];
-
-    if (!sourceIds.length) {
-      return null;
     }
 
     const sourceStreams = sourceIds
@@ -243,41 +276,55 @@ export function compileWorkflow(nodes, edges) {
 
   nodes.forEach((node) => buildStream(node.id));
 
+    let activeSubscriptions = [];
+
   return {
     success: true,
     logs: ["Workflow compiled successfully."],
 
-    execute() {
+    execute(onLogs = () => {}) {
+      // Stop any previous run before starting another
+      activeSubscriptions.forEach((subscription) =>
+        subscription.unsubscribe()
+      );
+      activeSubscriptions = [];
+
       logs.length = 0;
 
-      const subscriptions = [];
-
-      // Subscribe to terminal/action nodes
       const actionNodes = nodes.filter((node) =>
         ACTION_LABELS.includes(node.data.label)
       );
 
       const targets = actionNodes.length
         ? actionNodes
-        : nodes.filter((node) => !(edges.some((edge) => edge.source === node.id)));
+        : nodes.filter(
+            (node) => !edges.some((edge) => edge.source === node.id)
+          );
 
       targets.forEach((node) => {
         const stream = buildStream(node.id);
 
         if (stream) {
-          subscriptions.push(
+          activeSubscriptions.push(
             stream.subscribe({
-              error: (error) => logs.push(`Execution error: ${error.message}`),
+              next: () => onLogs([...logs]),
+              error: (error) => {
+                logs.push(`Execution error: ${error.message}`);
+                onLogs([...logs]);
+              },
             })
           );
         }
       });
 
-      subscriptions.forEach((subscription) => subscription.unsubscribe());
-
-      return [...logs];
+      onLogs([...logs]);
     },
 
-    stop() {},
+    stop() {
+      activeSubscriptions.forEach((subscription) =>
+        subscription.unsubscribe()
+      );
+      activeSubscriptions = [];
+    },
   };
 }
