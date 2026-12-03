@@ -51,11 +51,13 @@ router.post("/ingest", async (req, res) => {
       data: reading,
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
-  }
+  console.error("Sensor ingest failed:", error);
+
+  return res.status(500).json({
+    success: false,
+    message: error.message,
+  });
+}
 });
 
 export default router;
