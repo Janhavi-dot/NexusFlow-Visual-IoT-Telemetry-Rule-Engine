@@ -256,20 +256,46 @@ export function compileWorkflow(nodes, edges, telemetry$) {
     }
 
     // Action nodes consume values from upstream streams
-    if (ACTION_LABELS.includes(label)) {
-      const actionStream = combineLatest(sourceStreams).pipe(
-        map((values) => {
-          values.forEach((value) => {
-            logs.push(`${label} triggered with value: ${value}`);
-          });
+if (ACTION_LABELS.includes(label)) {
+  const actionStream = combineLatest(sourceStreams).pipe(
+    map((values) => {
+      const value = values[0];
 
-          return values[0];
+      logs.push(`${label} triggered with value: ${value}`);
+
+      if (label === "SMS Alert") {
+        fetch("http://localhost:5000/api/alerts/mock-sms", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: `NexusFlow alert: sensor workflow produced value ${value}`,
+            sensorType: "generic",
+            value,
+          }),
         })
-      );
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`Alert request failed: ${response.status}`);
+            }
+            return response.json();
+          })
+          .then((result) => {
+            console.log("Mock SMS alert response:", result);
+          })
+          .catch((error) => {
+            console.error("Mock SMS alert failed:", error);
+          });
+      }
 
-      streams.set(nodeId, actionStream);
-      return actionStream;
-    }
+      return value;
+    })
+  );
+
+  streams.set(nodeId, actionStream);
+  return actionStream;
+}
 
     return null;
   }

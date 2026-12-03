@@ -5,6 +5,7 @@ import connectDB from "./config/db.js";
 import sensorRoutes from "./routes/sensorRoutes.js";
 import { createServer } from "http";
 import { Server } from "socket.io";
+import alertRoutes from "./routes/alertRoutes.js";
 
 dotenv.config();
 
@@ -25,6 +26,7 @@ app.set("io", io);
 app.use(cors());
 app.use(express.json());
 app.use("/api/sensors", sensorRoutes);
+app.use("/api/alerts", alertRoutes);
 
 // Default route
 app.get("/", (req, res) => {
