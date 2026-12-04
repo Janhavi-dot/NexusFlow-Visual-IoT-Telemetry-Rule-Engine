@@ -196,6 +196,7 @@ function AppContent() {
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const [activeEdges, setActiveEdges] = useState([]);
   const [liveReadings, setLiveReadings] = useState([]);
   const [executionLogs, setExecutionLogs] = useState([]);
   const [workflowStatus, setWorkflowStatus] = useState("Idle");
@@ -227,10 +228,17 @@ function AppContent() {
     workflowRef.current?.stop();
 
     const compiled = compileWorkflow(
-      nodes,
-      edges,
-      telemetrySubject.current
-    );
+  nodes,
+  edges,
+  telemetrySubject.current,
+  (edgeId) => {
+    setActiveEdges([edgeId]);
+
+    setTimeout(() => {
+      setActiveEdges([]);
+    }, 600);
+  }
+);
 
     if (!compiled.success) {
       workflowRef.current = null;
@@ -244,11 +252,13 @@ function AppContent() {
     setExecutionLogs(["Workflow compiled successfully."]);
 
     compiled.execute((logs) => {
-      setExecutionLogs([
-        "Workflow compiled successfully.",
-        ...logs,
-      ]);
-    });
+  setExecutionLogs([
+    "Workflow compiled successfully.",
+    ...logs,
+  ]);
+
+  setActiveEdges(edges.map((edge) => edge.id));
+});
   };
 
   const stopWorkflow = () => {
@@ -580,7 +590,20 @@ function AppContent() {
           >
             <ReactFlow
               nodes={nodes}
-              edges={edges}
+              edges={edges.map((edge) => ({
+  ...edge,
+  animated: activeEdges.includes(edge.id),
+  style: activeEdges.includes(edge.id)
+    ? {
+        stroke: "#22c55e",
+        strokeWidth: 3,
+        filter: "drop-shadow(0 0 6px #22c55e)",
+      }
+    : {
+        stroke: "#64748b",
+        strokeWidth: 2,
+      },
+}))}
               nodeTypes={nodeTypes}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}

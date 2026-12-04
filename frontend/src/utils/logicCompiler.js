@@ -87,8 +87,7 @@ function calculate(label, values) {
   }
 }
 
-export function compileWorkflow(nodes, edges, telemetry$) {
-  const logs = [];
+export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {  const logs = [];
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
   const streams = new Map();
@@ -212,14 +211,19 @@ export function compileWorkflow(nodes, edges, telemetry$) {
           return readingType === sensorType;
         }),
         map((reading) => {
-          const value =
-            reading.value ??
-            (sensorType === "temperature" ? reading.temperature : undefined) ??
-            (sensorType === "humidity" ? reading.humidity : undefined);
+  const value =
+    reading.value ??
+    (sensorType === "temperature" ? reading.temperature : undefined) ??
+    (sensorType === "humidity" ? reading.humidity : undefined);
 
-          logs.push(`${label}: ${value}`);
-          return value;
-        })
+  logs.push(`${label}: ${value}`);
+
+  edges
+    .filter((edge) => edge.source === nodeId)
+    .forEach((edge) => onEdgeActivity(edge.id));
+
+  return value;
+})
       );
 
       streams.set(nodeId, sensorStream);
@@ -239,6 +243,9 @@ export function compileWorkflow(nodes, edges, telemetry$) {
       const mathStream = combineLatest(sourceStreams).pipe(
         map((values) => {
           const result = calculate(label, values);
+          edges
+  .filter((edge) => edge.source === nodeId)
+  .forEach((edge) => onEdgeActivity(edge.id));
 
           if (typeof result === "number" && Number.isFinite(result)) {
             const formatted = Number(result.toFixed(2));
