@@ -23,6 +23,8 @@ const ACTION_LABELS = [
   "Push Notification",
 ];
 
+const CONDITION_LABELS = ["Condition"];
+
 function generateSensorValue(label, liveReadings = []) {
   const sensorTypeMap = {
     "Temperature Sensor": "temperature",
@@ -87,6 +89,23 @@ function calculate(label, values) {
   }
 }
 
+function evaluateCondition(value, operator, threshold) {
+  switch (operator) {
+    case ">":
+      return value > threshold;
+    case "<":
+      return value < threshold;
+    case ">=":
+      return value >= threshold;
+    case "<=":
+      return value <= threshold;
+    case "===":
+      return value === threshold;
+    default:
+      return false;
+  }
+}
+
 export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {  const logs = [];
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
@@ -101,10 +120,11 @@ export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () =>
   });
 
   const supportedLabels = [
-    ...SENSOR_LABELS,
-    ...MATH_LABELS,
-    ...ACTION_LABELS,
-  ];
+  ...SENSOR_LABELS,
+  ...MATH_LABELS,
+  ...CONDITION_LABELS,
+  ...ACTION_LABELS,
+];
 
   const unsupported = nodes.filter(
     (node) => !supportedLabels.includes(node.data.label)
@@ -237,6 +257,38 @@ export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () =>
     if (!sourceStreams.length) {
       return null;
     }
+
+    // Condition nodes allow values through only when the rule is true
+if (CONDITION_LABELS.includes(label)) {
+  const conditionStream = combineLatest(sourceStreams).pipe(
+    map((values) => {
+      const value = values[0];
+
+      const passed = evaluateCondition(
+        value,
+        node.data.operator || ">",
+        Number(node.data.threshold ?? 30)
+      );
+
+      logs.push(
+        `Condition: ${value} ${node.data.operator || ">"} ${node.data.threshold ?? 30} = ${passed}`
+      );
+
+      return { value, passed };
+    }),
+    filter((result) => result.passed),
+    map(({ value }) => {
+      edges
+        .filter((edge) => edge.source === nodeId)
+        .forEach((edge) => onEdgeActivity(edge.id));
+
+      return value;
+    })
+  );
+
+  streams.set(nodeId, conditionStream);
+  return conditionStream;
+}
 
     // Math nodes combine input streams and calculate results
     if (MATH_LABELS.includes(label)) {

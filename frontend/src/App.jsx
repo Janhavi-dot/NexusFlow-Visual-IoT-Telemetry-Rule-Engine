@@ -50,6 +50,22 @@ const initialNodes = [
       accentColor: "#8b5cf6",
     },
   },
+
+  {
+  id: "4",
+  type: "custom",
+  position: { x: 700, y: 300 },
+  data: {
+    label: "Condition",
+    icon: "🔀",
+    category: "Logic Operation",
+    description: "Checks whether a rule is satisfied",
+    accentColor: "#f59e0b",
+    operator: ">",
+    threshold: 30,
+  },
+},
+
   {
     id: "3",
     type: "custom",
@@ -73,8 +89,14 @@ const initialEdges = [
     animated: true,
   },
   {
-    id: "e2-3",
+    id: "e2-4",
     source: "2",
+    target: "4",
+    animated: true,
+  },
+  {
+    id: "e4-3",
+    source: "4",
     target: "3",
     animated: true,
   },
@@ -117,6 +139,13 @@ const nodeStyles = {
     description: "Calculates average sensor values",
     accentColor: "#8b5cf6",
   },
+  condition: {
+  label: "Condition",
+  icon: "🔀",
+  category: "Logic Operation",
+  description: "Checks whether a rule is satisfied",
+  accentColor: "#f59e0b",
+},
   sms: {
     label: "SMS Alert",
     icon: "🔔",
@@ -307,12 +336,15 @@ function AppContent() {
         type: "custom",
         position,
         data: {
-          label: nodeStyles[nodeType].label,
-          icon: nodeStyles[nodeType].icon,
-          category: nodeStyles[nodeType].category,
-          description: nodeStyles[nodeType].description,
-          accentColor: nodeStyles[nodeType].accentColor,
-        },
+  label: nodeStyles[nodeType].label,
+  icon: nodeStyles[nodeType].icon,
+  category: nodeStyles[nodeType].category,
+  description: nodeStyles[nodeType].description,
+  accentColor: nodeStyles[nodeType].accentColor,
+  ...(nodeType === "condition"
+    ? { operator: ">", threshold: 30 }
+    : {}),
+},
       };
 
       setNodes((nds) => nds.concat(newNode));
@@ -468,6 +500,19 @@ function AppContent() {
               <small>Processing Node</small>
             </div>
           </div>
+
+          {/* Condition */}
+<div
+  className="node-item"
+  draggable
+  onDragStart={(event) => onDragStart(event, "condition")}
+>
+  <span>🔀</span>
+  <div>
+    <strong>Condition</strong>
+    <small>Logic Node</small>
+  </div>
+</div>
 
           {/* SMS Alert */}
           <div
