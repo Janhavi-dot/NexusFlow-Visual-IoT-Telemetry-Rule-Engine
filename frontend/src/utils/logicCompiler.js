@@ -107,6 +107,7 @@ function evaluateCondition(value, operator, threshold) {
 }
 
 export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {  const logs = [];
+  let notifyLogs = () => {};
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
   const streams = new Map();
@@ -273,6 +274,7 @@ if (CONDITION_LABELS.includes(label)) {
       logs.push(
         `Condition: ${value} ${node.data.operator || ">"} ${node.data.threshold ?? 30} = ${passed}`
       );
+      notifyLogs([...logs]);
 
       return { value, passed };
     }),
@@ -368,6 +370,7 @@ if (ACTION_LABELS.includes(label)) {
     logs: ["Workflow compiled successfully."],
 
     execute(onLogs = () => {}) {
+      notifyLogs = onLogs;
       // Stop any previous run before starting another
       activeSubscriptions.forEach((subscription) =>
         subscription.unsubscribe()
