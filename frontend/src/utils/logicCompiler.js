@@ -1,5 +1,6 @@
-import { combineLatest, EMPTY } from "rxjs";
-import { filter, map } from "rxjs/operators";
+import { combineLatest } from "rxjs";
+import { filter, map, scan, shareReplay } from "rxjs/operators";
+import { API_BASE_URL } from "../config";
 
 const SENSOR_LABELS = [
   "Temperature Sensor",
@@ -25,41 +26,6 @@ const ACTION_LABELS = [
 
 const CONDITION_LABELS = ["Condition"];
 
-function generateSensorValue(label, liveReadings = []) {
-  const sensorTypeMap = {
-    "Temperature Sensor": "temperature",
-    "Humidity Sensor": "humidity",
-    "Motion Sensor": "motion",
-    "Light Sensor": "light",
-  };
-
-  const sensorType = sensorTypeMap[label];
-
-  const matchingReading = [...liveReadings]
-    .reverse()
-    .find(
-      (reading) =>
-        reading.metadata?.sensorType?.toLowerCase() === sensorType ||
-        reading.sensorType?.toLowerCase() === sensorType
-    );
-
-  if (matchingReading) {
-    if (matchingReading.value !== undefined) {
-      return matchingReading.value;
-    }
-
-    if (matchingReading.temperature !== undefined && sensorType === "temperature") {
-      return matchingReading.temperature;
-    }
-
-    if (matchingReading.humidity !== undefined && sensorType === "humidity") {
-      return matchingReading.humidity;
-    }
-  }
-
-  return null;
-}
-
 function calculate(label, values) {
   switch (label) {
     case "Add":
@@ -77,12 +43,6 @@ function calculate(label, values) {
       if (values.length < 2) return values[0];
       if (values[1] === 0) return NaN;
       return values[0] / values[1];
-
-    case "Moving Average Filter":
-    case "Moving Average":
-      return values.length
-        ? values.reduce((a, b) => a + b, 0) / values.length
-        : undefined;
 
     default:
       return undefined;
@@ -106,7 +66,12 @@ function evaluateCondition(value, operator, threshold) {
   }
 }
 
-export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {  const logs = [];
+export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {
+  const logs = [];
+  const pushLog = (message) => {
+    logs.push(message);
+    if (logs.length > 200) logs.splice(0, logs.length - 200);
+  };
   let notifyLogs = () => {};
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
@@ -162,6 +127,33 @@ export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () =>
     return {
       success: false,
       logs: ["Workflow contains invalid connections."],
+      execute: () => [],
+      stop: () => {},
+    };
+  }
+
+  const invalidInputs = nodes.filter((node) => {
+    const label = node.data.label;
+    const count = (incoming[node.id] || []).length;
+    if (SENSOR_LABELS.includes(label)) return count > 0;
+    if (ACTION_LABELS.includes(label) || CONDITION_LABELS.includes(label)) return count !== 1;
+    if (MATH_LABELS.includes(label)) {
+      const movingAverage = label === "Moving Average" || label === "Moving Average Filter";
+      return movingAverage ? count !== 1 : count === 0 || count > 2;
+    }
+    return false;
+  });
+
+  if (invalidInputs.length) {
+    return {
+      success: false,
+      logs: invalidInputs.map((node) => {
+        const label = node.data.label;
+        const count = (incoming[node.id] || []).length;
+        if (SENSOR_LABELS.includes(label)) return `${label} cannot have incoming connections.`;
+        if (ACTION_LABELS.includes(label) || CONDITION_LABELS.includes(label)) return `${label} needs exactly one input connection.`;
+        return `${label} needs ${count === 0 ? "at least one" : "no more than two"} input connections.`;
+      }),
       execute: () => [],
       stop: () => {},
     };
@@ -237,7 +229,7 @@ export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () =>
     (sensorType === "temperature" ? reading.temperature : undefined) ??
     (sensorType === "humidity" ? reading.humidity : undefined);
 
-  logs.push(`${label}: ${value}`);
+  pushLog(`${label}: ${value}`);
 
   edges
     .filter((edge) => edge.source === nodeId)
@@ -245,7 +237,7 @@ export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () =>
 
   return value;
 })
-      );
+      ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
       streams.set(nodeId, sensorStream);
       return sensorStream;
@@ -271,7 +263,7 @@ if (CONDITION_LABELS.includes(label)) {
         Number(node.data.threshold ?? 30)
       );
 
-      logs.push(
+      pushLog(
         `Condition: ${value} ${node.data.operator || ">"} ${node.data.threshold ?? 30} = ${passed}`
       );
       notifyLogs([...logs]);
@@ -286,7 +278,7 @@ if (CONDITION_LABELS.includes(label)) {
 
       return value;
     })
-  );
+  ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
   streams.set(nodeId, conditionStream);
   return conditionStream;
@@ -294,7 +286,25 @@ if (CONDITION_LABELS.includes(label)) {
 
     // Math nodes combine input streams and calculate results
     if (MATH_LABELS.includes(label)) {
-      const mathStream = combineLatest(sourceStreams).pipe(
+      const isMovingAverage = label === "Moving Average" || label === "Moving Average Filter";
+      const mathStream = isMovingAverage
+        ? sourceStreams[0].pipe(
+          filter((value) => typeof value === "number" && Number.isFinite(value)),
+          scan((history, value) => {
+            const windowSize = Math.max(1, Math.min(1000, Number(node.data.windowSize) || 5));
+            const next = [...history, value].slice(-windowSize);
+            return { history: next, average: next.reduce((sum, sample) => sum + sample, 0) / next.length };
+          }, { history: [], average: 0 }),
+          map(({ average }) => Number(average.toFixed(2))),
+          map((value) => {
+            pushLog(`${label}: ${value}`);
+            edges.filter((edge) => edge.source === nodeId).forEach((edge) => onEdgeActivity(edge.id));
+            notifyLogs([...logs]);
+            return value;
+          }),
+          shareReplay({ bufferSize: 1, refCount: true })
+        )
+        : combineLatest(sourceStreams).pipe(
         map((values) => {
           const result = calculate(label, values);
           edges
@@ -303,14 +313,14 @@ if (CONDITION_LABELS.includes(label)) {
 
           if (typeof result === "number" && Number.isFinite(result)) {
             const formatted = Number(result.toFixed(2));
-            logs.push(`${label}: ${formatted}`);
+            pushLog(`${label}: ${formatted}`);
             return formatted;
           }
 
-          logs.push(`${label}: Unable to calculate`);
-          return result;
+          pushLog(`${label}: Unable to calculate`);
+          return undefined;
         })
-      );
+      ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
       streams.set(nodeId, mathStream);
       return mathStream;
@@ -322,10 +332,10 @@ if (ACTION_LABELS.includes(label)) {
     map((values) => {
       const value = values[0];
 
-      logs.push(`${label} triggered with value: ${value}`);
+      pushLog(`${label} triggered with value: ${value}`);
 
       if (label === "SMS Alert") {
-        fetch("http://localhost:5000/api/alerts/mock-sms", {
+        fetch(`${API_BASE_URL}/api/alerts/mock-sms`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -343,16 +353,21 @@ if (ACTION_LABELS.includes(label)) {
             return response.json();
           })
           .then((result) => {
-            console.log("Mock SMS alert response:", result);
+            pushLog(result.message || "Mock SMS alert accepted by backend.");
+            notifyLogs([...logs]);
           })
           .catch((error) => {
-            console.error("Mock SMS alert failed:", error);
+            pushLog(`Alert delivery failed: ${error.message}`);
+            notifyLogs([...logs]);
           });
+      } else {
+        pushLog(`${label} is not configured yet; no notification was sent.`);
+        notifyLogs([...logs]);
       }
 
       return value;
     })
-  );
+  ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
   streams.set(nodeId, actionStream);
   return actionStream;
@@ -397,7 +412,7 @@ if (ACTION_LABELS.includes(label)) {
             stream.subscribe({
               next: () => onLogs([...logs]),
               error: (error) => {
-                logs.push(`Execution error: ${error.message}`);
+                pushLog(`Execution error: ${error.message}`);
                 onLogs([...logs]);
               },
             })
