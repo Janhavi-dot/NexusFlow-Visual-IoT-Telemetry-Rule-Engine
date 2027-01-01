@@ -1,5 +1,6 @@
-import { combineLatest, EMPTY } from "rxjs";
-import { filter, map } from "rxjs/operators";
+import { combineLatest } from "rxjs";
+import { filter, map, scan, shareReplay } from "rxjs/operators";
+import { API_BASE_URL } from "../config";
 
 const SENSOR_LABELS = [
   "Temperature Sensor",
@@ -23,40 +24,7 @@ const ACTION_LABELS = [
   "Push Notification",
 ];
 
-function generateSensorValue(label, liveReadings = []) {
-  const sensorTypeMap = {
-    "Temperature Sensor": "temperature",
-    "Humidity Sensor": "humidity",
-    "Motion Sensor": "motion",
-    "Light Sensor": "light",
-  };
-
-  const sensorType = sensorTypeMap[label];
-
-  const matchingReading = [...liveReadings]
-    .reverse()
-    .find(
-      (reading) =>
-        reading.metadata?.sensorType?.toLowerCase() === sensorType ||
-        reading.sensorType?.toLowerCase() === sensorType
-    );
-
-  if (matchingReading) {
-    if (matchingReading.value !== undefined) {
-      return matchingReading.value;
-    }
-
-    if (matchingReading.temperature !== undefined && sensorType === "temperature") {
-      return matchingReading.temperature;
-    }
-
-    if (matchingReading.humidity !== undefined && sensorType === "humidity") {
-      return matchingReading.humidity;
-    }
-  }
-
-  return null;
-}
+const CONDITION_LABELS = ["Condition"];
 
 function calculate(label, values) {
   switch (label) {
@@ -76,19 +44,35 @@ function calculate(label, values) {
       if (values[1] === 0) return NaN;
       return values[0] / values[1];
 
-    case "Moving Average Filter":
-    case "Moving Average":
-      return values.length
-        ? values.reduce((a, b) => a + b, 0) / values.length
-        : undefined;
-
     default:
       return undefined;
   }
 }
 
-export function compileWorkflow(nodes, edges, telemetry$) {
+function evaluateCondition(value, operator, threshold) {
+  switch (operator) {
+    case ">":
+      return value > threshold;
+    case "<":
+      return value < threshold;
+    case ">=":
+      return value >= threshold;
+    case "<=":
+      return value <= threshold;
+    case "===":
+      return value === threshold;
+    default:
+      return false;
+  }
+}
+
+export function compileWorkflow(nodes, edges, telemetry$, onEdgeActivity = () => {}) {
   const logs = [];
+  const pushLog = (message) => {
+    logs.push(message);
+    if (logs.length > 200) logs.splice(0, logs.length - 200);
+  };
+  let notifyLogs = () => {};
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const incoming = {};
   const streams = new Map();
@@ -102,10 +86,11 @@ export function compileWorkflow(nodes, edges, telemetry$) {
   });
 
   const supportedLabels = [
-    ...SENSOR_LABELS,
-    ...MATH_LABELS,
-    ...ACTION_LABELS,
-  ];
+  ...SENSOR_LABELS,
+  ...MATH_LABELS,
+  ...CONDITION_LABELS,
+  ...ACTION_LABELS,
+];
 
   const unsupported = nodes.filter(
     (node) => !supportedLabels.includes(node.data.label)
@@ -142,6 +127,33 @@ export function compileWorkflow(nodes, edges, telemetry$) {
     return {
       success: false,
       logs: ["Workflow contains invalid connections."],
+      execute: () => [],
+      stop: () => {},
+    };
+  }
+
+  const invalidInputs = nodes.filter((node) => {
+    const label = node.data.label;
+    const count = (incoming[node.id] || []).length;
+    if (SENSOR_LABELS.includes(label)) return count > 0;
+    if (ACTION_LABELS.includes(label) || CONDITION_LABELS.includes(label)) return count !== 1;
+    if (MATH_LABELS.includes(label)) {
+      const movingAverage = label === "Moving Average" || label === "Moving Average Filter";
+      return movingAverage ? count !== 1 : count === 0 || count > 2;
+    }
+    return false;
+  });
+
+  if (invalidInputs.length) {
+    return {
+      success: false,
+      logs: invalidInputs.map((node) => {
+        const label = node.data.label;
+        const count = (incoming[node.id] || []).length;
+        if (SENSOR_LABELS.includes(label)) return `${label} cannot have incoming connections.`;
+        if (ACTION_LABELS.includes(label) || CONDITION_LABELS.includes(label)) return `${label} needs exactly one input connection.`;
+        return `${label} needs ${count === 0 ? "at least one" : "no more than two"} input connections.`;
+      }),
       execute: () => [],
       stop: () => {},
     };
@@ -212,15 +224,20 @@ export function compileWorkflow(nodes, edges, telemetry$) {
           return readingType === sensorType;
         }),
         map((reading) => {
-          const value =
-            reading.value ??
-            (sensorType === "temperature" ? reading.temperature : undefined) ??
-            (sensorType === "humidity" ? reading.humidity : undefined);
+  const value =
+    reading.value ??
+    (sensorType === "temperature" ? reading.temperature : undefined) ??
+    (sensorType === "humidity" ? reading.humidity : undefined);
 
-          logs.push(`${label}: ${value}`);
-          return value;
-        })
-      );
+  pushLog(`${label}: ${value}`);
+
+  edges
+    .filter((edge) => edge.source === nodeId)
+    .forEach((edge) => onEdgeActivity(edge.id));
+
+  return value;
+})
+      ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
       streams.set(nodeId, sensorStream);
       return sensorStream;
@@ -234,42 +251,127 @@ export function compileWorkflow(nodes, edges, telemetry$) {
       return null;
     }
 
+    // Condition nodes allow values through only when the rule is true
+if (CONDITION_LABELS.includes(label)) {
+  const conditionStream = combineLatest(sourceStreams).pipe(
+    map((values) => {
+      const value = values[0];
+
+      const passed = evaluateCondition(
+        value,
+        node.data.operator || ">",
+        Number(node.data.threshold ?? 30)
+      );
+
+      pushLog(
+        `Condition: ${value} ${node.data.operator || ">"} ${node.data.threshold ?? 30} = ${passed}`
+      );
+      notifyLogs([...logs]);
+
+      return { value, passed };
+    }),
+    filter((result) => result.passed),
+    map(({ value }) => {
+      edges
+        .filter((edge) => edge.source === nodeId)
+        .forEach((edge) => onEdgeActivity(edge.id));
+
+      return value;
+    })
+  ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+
+  streams.set(nodeId, conditionStream);
+  return conditionStream;
+}
+
     // Math nodes combine input streams and calculate results
     if (MATH_LABELS.includes(label)) {
-      const mathStream = combineLatest(sourceStreams).pipe(
+      const isMovingAverage = label === "Moving Average" || label === "Moving Average Filter";
+      const mathStream = isMovingAverage
+        ? sourceStreams[0].pipe(
+          filter((value) => typeof value === "number" && Number.isFinite(value)),
+          scan((history, value) => {
+            const windowSize = Math.max(1, Math.min(1000, Number(node.data.windowSize) || 5));
+            const next = [...history, value].slice(-windowSize);
+            return { history: next, average: next.reduce((sum, sample) => sum + sample, 0) / next.length };
+          }, { history: [], average: 0 }),
+          map(({ average }) => Number(average.toFixed(2))),
+          map((value) => {
+            pushLog(`${label}: ${value}`);
+            edges.filter((edge) => edge.source === nodeId).forEach((edge) => onEdgeActivity(edge.id));
+            notifyLogs([...logs]);
+            return value;
+          }),
+          shareReplay({ bufferSize: 1, refCount: true })
+        )
+        : combineLatest(sourceStreams).pipe(
         map((values) => {
           const result = calculate(label, values);
+          edges
+  .filter((edge) => edge.source === nodeId)
+  .forEach((edge) => onEdgeActivity(edge.id));
 
           if (typeof result === "number" && Number.isFinite(result)) {
             const formatted = Number(result.toFixed(2));
-            logs.push(`${label}: ${formatted}`);
+            pushLog(`${label}: ${formatted}`);
             return formatted;
           }
 
-          logs.push(`${label}: Unable to calculate`);
-          return result;
+          pushLog(`${label}: Unable to calculate`);
+          return undefined;
         })
-      );
+      ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
 
       streams.set(nodeId, mathStream);
       return mathStream;
     }
 
     // Action nodes consume values from upstream streams
-    if (ACTION_LABELS.includes(label)) {
-      const actionStream = combineLatest(sourceStreams).pipe(
-        map((values) => {
-          values.forEach((value) => {
-            logs.push(`${label} triggered with value: ${value}`);
-          });
+if (ACTION_LABELS.includes(label)) {
+  const actionStream = combineLatest(sourceStreams).pipe(
+    map((values) => {
+      const value = values[0];
 
-          return values[0];
+      pushLog(`${label} triggered with value: ${value}`);
+
+      if (label === "SMS Alert") {
+        fetch(`${API_BASE_URL}/api/alerts/mock-sms`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: `NexusFlow alert: sensor workflow produced value ${value}`,
+            sensorType: "generic",
+            value,
+          }),
         })
-      );
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`Alert request failed: ${response.status}`);
+            }
+            return response.json();
+          })
+          .then((result) => {
+            pushLog(result.message || "Mock SMS alert accepted by backend.");
+            notifyLogs([...logs]);
+          })
+          .catch((error) => {
+            pushLog(`Alert delivery failed: ${error.message}`);
+            notifyLogs([...logs]);
+          });
+      } else {
+        pushLog(`${label} is not configured yet; no notification was sent.`);
+        notifyLogs([...logs]);
+      }
 
-      streams.set(nodeId, actionStream);
-      return actionStream;
-    }
+      return value;
+    })
+  ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+
+  streams.set(nodeId, actionStream);
+  return actionStream;
+}
 
     return null;
   }
@@ -283,6 +385,7 @@ export function compileWorkflow(nodes, edges, telemetry$) {
     logs: ["Workflow compiled successfully."],
 
     execute(onLogs = () => {}) {
+      notifyLogs = onLogs;
       // Stop any previous run before starting another
       activeSubscriptions.forEach((subscription) =>
         subscription.unsubscribe()
@@ -309,7 +412,7 @@ export function compileWorkflow(nodes, edges, telemetry$) {
             stream.subscribe({
               next: () => onLogs([...logs]),
               error: (error) => {
-                logs.push(`Execution error: ${error.message}`);
+                pushLog(`Execution error: ${error.message}`);
                 onLogs([...logs]);
               },
             })

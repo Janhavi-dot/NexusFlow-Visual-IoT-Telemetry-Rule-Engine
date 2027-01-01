@@ -52,6 +52,9 @@ const sensorReadingSchema = new mongoose.Schema(
   }
 );
 
+sensorReadingSchema.index({ timestamp: -1 });
+sensorReadingSchema.index({ "metadata.sensorType": 1, timestamp: -1 });
+
 const SensorReading = mongoose.model(
   "SensorReading",
   sensorReadingSchema,
