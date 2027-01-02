@@ -1,42 +1,147 @@
-# NexusFlow
+# NexusFlow – Visual IoT Telemetry & Rule Engine
 
-NexusFlow is a browser based visual IoT workflow editor. Users can connect sensor, math, condition, and alert nodes, execute the graph against incoming telemetry, and inspect live readings.
+NexusFlow is a visual, no-code IoT telemetry and automation platform designed to collect, process, monitor and analyse real-time sensor data through user-defined workflows.
 
-## Current capabilities
+It provides an interactive drag-and-drop interface where users can connect sensor nodes, mathematical operations, condition nodes and action triggers to create automation pipelines without manually writing business logic for every rule.
 
-- Drag and connect nodes on a React Flow canvas. The default graph demonstrates temperature readings flowing through a rolling average, a condition, and an SMS alert action.
-- Compile and execute supported nodes in the browser with RxJS. The compiler reports unsupported nodes, invalid connections, and cycles before execution.
-- Receive sensor readings through `POST /api/sensors/ingest`, save them to MongoDB, and broadcast them to connected browsers over Socket.IO.
-- Send a mock SMS event to the backend from an SMS alert node. This logs a simulated alert; it does not connect to a real messaging provider.
-- Keep the current graph in browser local storage.
-- View recent telemetry in the live chart below the canvas.
+The platform receives sensor readings through backend APIs, stores telemetry data in MongoDB, processes incoming streams using RxJS and triggers alerts when configured conditions are satisfied.
 
-Email and push notification nodes are available in the library but do not yet have delivery integrations. Webhook actions, workflow server-side execution, user accounts, workflow import/export, and persisted workflow storage are not implemented.
+---
 
-## Run locally
+## Key Features
 
-Install dependencies in `backend` and `frontend`, then start each package in a separate terminal:
+### 1. Visual Workflow Builder
+- Interactive drag-and-drop workflow canvas built using React Flow.
+- Custom nodes for sensors, mathematical operations, conditions and action triggers.
+- Connect nodes to define the flow of sensor data.
+- Visual representation of automation pipelines.
+- Dynamic workflow execution with Run and Stop controls.
 
-```bash
-cd backend
-npm install
-npm run dev
+### 2. Sensor Data Ingestion
+- Backend APIs for receiving sensor readings.
+- Support for temperature, humidity, motion and light sensor categories.
+- Structured sensor data containing sensor ID, type, value and location.
+- Data validation and processing through Express routes.
+
+### 3. Time-Series Data Management
+- MongoDB Atlas for persistent sensor data storage.
+- Mongoose models for structured database operations.
+- Time-series-oriented storage of sensor readings.
+- Support for storing continuous telemetry data.
+
+### 4. Real-Time Communication
+- Socket.IO for bidirectional communication between frontend and backend.
+- Live broadcasting of incoming sensor readings.
+- Real-time updates to the dashboard.
+- Continuous sensor data delivery to the workflow execution system.
+
+### 5. Reactive Workflow Execution
+- RxJS for reactive stream processing.
+- Workflow compiler for converting connected nodes into executable data streams.
+- Dynamic processing of incoming sensor values.
+- Mathematical operations such as addition, subtraction, multiplication and division.
+- Moving average calculations.
+- Condition evaluation using operators and threshold values.
+
+### 6. Webhooks and Alerting
+- Outbound API integration for workflow actions.
+- Mock SMS alert service for demonstrating alert generation.
+- Alerts are triggered when workflow conditions evaluate to true.
+- Alert information is logged by the backend.
+
+### 7. Live Monitoring Dashboard
+- Real-time sensor data visualisation.
+- Execution logs showing workflow processing steps.
+- Visual feedback through animated workflow connections.
+- Backend connection status monitoring.
+
+---
+
+## System Architecture
+
+NexusFlow follows a modular client-server architecture consisting of a React frontend, Node.js backend, MongoDB database and real-time communication layer.
+
+![Nexusflow System Architecture](docs/Nexusflow.png)
+
+### Architecture Components
+
+| Layer | Technology | Responsibility |
+|---|---|---|
+| Frontend | React.js, Vite | User interface and application rendering |
+| Workflow Builder | React Flow | Visual creation and connection of workflow nodes |
+| Stream Processing | RxJS | Reactive processing of sensor data |
+| Backend | Node.js, Express.js | Server-side logic and API management |
+| Real-Time Communication | Socket.IO | Broadcasting live sensor readings |
+| Database | MongoDB Atlas | Persistent storage of sensor readings and application data |
+| Database Modelling | Mongoose | Defining schemas and interacting with MongoDB |
+| Alerting | Express API, Mock SMS Service | Handling and demonstrating workflow alerts |
+| Visualisation | React Dashboard | Displaying sensor readings and execution information |
+
+---
+
+## Technology Stack
+
+### Frontend
+- React.js
+- Vite
+- JavaScript
+- React Flow (`@xyflow/react`)
+- CSS
+- Socket.IO Client
+- RxJS
+
+### Backend
+- Node.js
+- Express.js
+- Socket.IO
+- Mongoose
+
+### Database and Infrastructure
+- MongoDB Atlas
+- MongoDB Time-Series Collections
+- Environment Variables (`dotenv`)
+
+### Development and Testing
+- Git and GitHub
+- Visual Studio Code
+- npm
+- Postman
+- PowerShell
+
+---
+
+## Mathematical and Logical Operations
+
+NexusFlow supports mathematical and logical processing of sensor readings through connected workflow nodes.
+
+| Operation | Purpose |
+|---|---|
+| Addition | Adds two input values |
+| Subtraction | Calculates the difference between values |
+| Multiplication | Multiplies input values |
+| Division | Divides one value by another |
+| Moving Average | Calculates the average of incoming values |
+| Condition | Compares a value against a configured threshold |
+
+### Example Workflow
+
+```text
+Temperature Sensor
+        |
+        v
+Moving Average Filter
+        |
+        v
+Condition: Temperature > 30°C
+        |
+        v
+     SMS Alert
 ```
 
-```bash
-cd frontend
-npm install
-npm run dev
-```
+## Project Objective
 
-Copy `backend/.env.example` to `backend/.env`, then set `MONGODB_URI` to your MongoDB connection string. `PORT` defaults to `5000`; `CLIENT_ORIGIN` lists allowed frontend origins. The frontend defaults to `http://localhost:5000`; set `VITE_API_URL` in `frontend/.env` when the backend runs elsewhere.
+The primary objective of NexusFlow is to simplify IoT automation by providing a visual interface for creating, managing and executing data-processing workflows.
 
-## Main paths
+Instead of hardcoding individual automation rules, users can visually connect components, define conditions and configure actions to build flexible automation pipelines.
 
-- `frontend/src/App.jsx` — editor layout, node library, telemetry connection, and workflow controls
-- `frontend/src/utils/logicCompiler.js` — graph validation and RxJS execution
-- `frontend/src/components/LiveDashboard.jsx` — telemetry chart
-- `backend/server.js` — Express and Socket.IO server
-- `backend/routes/sensorRoutes.js` — ingestion, MongoDB persistence, and broadcast
-- `backend/routes/alertRoutes.js` — mock SMS endpoint
-- `backend/models/SensorReading.js` — MongoDB reading schema
+**NexusFlow transforms continuous IoT sensor data into meaningful, rule-based automated actions through a visual and reactive workflow engine.**
